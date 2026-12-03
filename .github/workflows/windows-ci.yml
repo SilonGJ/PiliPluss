@@ -1,0 +1,68 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      skip_patch:
+        description: "跳过 Flutter SDK / material_ui 补丁"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # build.ps1 needs full git history to compute the build number
+
+      - name: Setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml # 3.47.9
+          cache: true
+
+      - name: Set and Extract version
+        shell: pwsh
+        run: lib/scripts/build.ps1
+
+      - name: Apply Patch
+        if: ${{ !inputs.skip_patch }}
+        shell: pwsh
+        run: lib/scripts/patch.ps1 windows
+
+      - name: Pub get (patch skipped)
+        if: ${{ inputs.skip_patch }}
+        run: flutter pub get
+
+      - name: Build Windows
+        run: flutter build windows --release --dart-define-from-file=pili_release.json --no-pub
+
+      - name: Prepare artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Release | Out-Null
+          Copy-Item -Path "build/windows/x64/runner/Release/*" -Destination Release -Recurse -Force
+          Get-ChildItem Release | Select-Object Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PiliPlus-windows-x64
+          path: Release
+          if-no-files-found: error
